@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#146c63">
+<title>Cuadre de Helados</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:#f4f6f5;color:#1c2b29;padding-bottom:80px}
+header{background:#146c63;color:#fff;padding:14px 16px;font-size:19px;font-weight:600}
+main{padding:12px;max-width:560px;margin:auto}
+section{background:#fff;border-radius:12px;padding:12px;margin-bottom:12px;box-shadow:0 1px 3px #0001}
+h2{margin:0 0 8px;font-size:16px;color:#146c63}
+.f{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 0}
+input{font:inherit;padding:9px;border:1px solid #bcc9c6;border-radius:8px;width:160px;min-width:0;background:#fff;color:inherit}
+input.g{background:#e2f2d5;border-color:#8cbb6a;text-align:right}input.bad{border:2px solid #b3261e}
+output,.v{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+.sub{border-top:2px solid #f0d3d0;margin-top:6px}.total{background:#146c63;color:#fff;font-size:20px}
+button,.btn{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px;background:#146c63;color:#fff;width:100%;margin-top:6px;display:block;text-align:center}
+button.s{background:#dfe9e7;color:#146c63}button.d{background:#fbe4e2;color:#b3261e}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #d5dedc}
+nav button{background:none;color:#667;border-radius:0;margin:0;padding:16px 2px;font-size:14px}nav button.on{color:#146c63;box-shadow:inset 0 3px #146c63}
+.day{width:100%;display:flex;justify-content:space-between;background:#fff;color:inherit;border:1px solid #dde5e3;text-align:left}
+.bar{height:8px;background:#146c63;border-radius:4px}.bar.neg{background:#b3261e}small{color:#667}[hidden]{display:none!important}
+</style></head><body>
+<header>🍦 Cuadre de Helados <small style="color:#cde">v2</small></header>
+<main>
+<div id="cuadre"></div><div id="historial" hidden></div><div id="analisis" hidden></div><div id="ajustes" hidden></div>
+</main>
+<nav><button data-t="cuadre" class="on">Cuadre</button><button data-t="historial">Historial</button><button data-t="analisis">Análisis</button><button data-t="ajustes">Ajustes</button></nav>
+<script>window.onerror=function(m,f,l){var p=document.createElement('p');p.style.cssText='background:#fbe4e2;color:#b3261e;padding:12px';p.textContent='Error: '+m+' (línea '+l+') - '+navigator.userAgent;document.body.insertBefore(p,document.body.firstChild)}</script>
+<noscript><p>Active JavaScript en el navegador.</p></noscript>
+<script>
+// Fórmulas del Excel "modelo cuadre diario de venta"
+const TARIFAS = {pFrozen:180,pPaleta:200,pMayor:180,fDpte:5,fCajero:2,pDpte:2.5,mDpte:2,elab:5};
+function calcular(d, t){
+  const n = k => Number(d[k]) || 0, r = {};
+  r.impF = n('vF')*t.pFrozen; r.impP = n('vP')*t.pPaleta; r.impM = n('vM')*t.pMayor;
+  r.fDpte = n('vF')*t.fDpte; r.fCajero = n('vF')*t.fCajero; r.pDpte = n('vP')*t.pDpte;
+  r.mDpte = n('vM')*t.mDpte; r.elab = n('cant')*t.elab;
+  r.finF = r.impF - n('fMezcla') - r.fDpte - r.fCajero - n('fOtros');
+  r.finP = r.impP - n('pAdm') - r.pDpte - n('pCust') - n('pOtros');
+  r.finM = r.impM - r.mDpte;
+  r.gProd = r.elab + n('prMezcla') + n('prAyte') + n('prCub');
+  r.total = r.finF + r.finP + r.finM - r.gProd;
+  r.importe = r.impF + r.impP + r.impM;
+  r.gastos = r.importe - r.total;
+  return r;
+}
+</script>
+<script>
+const $ = s => document.querySelector(s);
+const KEY='cuadre.v1';
+let db={tarifas:{...TARIFAS},dias:[]}, editId=null, tar={...TARIFAS}, dirty=false;
+try{const s=localStorage.getItem(KEY); if(s) db=JSON.parse(s)}catch(e){alert('No se pudieron leer los datos guardados.')}
+function save(next){
+  try{localStorage.setItem(KEY,JSON.stringify(next));db=next;return true}
+  catch(e){alert('NO se pudo guardar en el teléfono.');return false}
+}
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const money=v=>(Math.round(v*100)/100).toLocaleString('es-ES',{maximumFractionDigits:2});
+const hoy=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const fecha=f=>f.split('-').reverse().join('/');
+// Acepta coma o punto decimal; no acepta separador de miles
+function num(s){s=s.trim(); if(!s)return 0; if(!/^\d+([.,]\d{1,2})?$/.test(s))return NaN; return Number(s.replace(',','.'))}
+
+const txt=(k,l,type='text')=>`<label class="f">${l}<input id="${k}" type="${type}"></label>`;
+const inp=(k,l)=>`<label class="f">${l}<input class="g" id="${k}" inputmode="decimal" autocomplete="off" placeholder="0"></label>`;
+const out=(k,l,c='')=>`<div class="f ${c}">${l}<output id="o_${k}">0</output></div>`;
+const TEXTOS=['fecha','pv','dF','dP','dM','nElab','nAyte'];
+const NUMS=['vF','fMezcla','fOtros','vP','pAdm','pCust','pOtros','vM','cant','prMezcla','prAyte','prCub'];
+
+$('#cuadre').innerHTML=`
+<section>${txt('fecha','Fecha','date')}${txt('pv','PV (punto de venta)')}</section>
+<section><h2>Frozzen</h2>${txt('dF','Dependiente')}${inp('vF','Venta (cantidad)')}${out('impF','Importe')}
+${inp('fMezcla','Mezcla')}${out('fDpte','Salario dependiente')}${out('fCajero','Salario cajero')}${inp('fOtros','Otros gastos')}${out('finF','Importe final','sub')}</section>
+<section><h2>Paleticas</h2>${txt('dP','Dependiente')}${inp('vP','Venta (cantidad)')}${out('impP','Importe')}
+${inp('pAdm','Adm')}${out('pDpte','Salario dependiente')}${inp('pCust','Custodio')}${inp('pOtros','Otros gastos')}${out('finP','Importe final','sub')}</section>
+<section><h2>Venta mayorista</h2>${txt('dM','Dependiente')}${inp('vM','Venta (cantidad)')}${out('impM','Importe')}${out('mDpte','Salario dependiente')}${out('finM','Importe final','sub')}</section>
+<section><h2>Producción</h2>${txt('nElab','Elaborador')}${txt('nAyte','Ayudante (nombre)')}${inp('cant','Cantidad')}${out('elab','Salario elaborador')}
+${inp('prMezcla','Mezcla')}${inp('prAyte','Pago ayudante')}${inp('prCub','Cubierta')}${out('gProd','Gasto final','sub')}</section>
+<section class="total"><div class="f">Importe total<output id="o_total">0</output></div></section>
+<button id="guardar">Guardar cuadre</button><button class="s" id="nuevo">Nuevo cuadre</button>`;
+
+function leer(){
+  const d={};let ok=true;
+  TEXTOS.forEach(k=>d[k]=$('#'+k).value.trim());
+  NUMS.forEach(k=>{const v=num($('#'+k).value),bad=Number.isNaN(v);$('#'+k).classList.toggle('bad',bad);if(bad)ok=false;d[k]=bad?0:v});
+  return {d,ok};
+}
+function pintar(){const r=calcular(leer().d,tar);for(const k in r){const o=$('#o_'+k);if(o)o.textContent=money(r[k])}}
+function cargar(rec){
+  editId=rec?rec.id:null; tar={...(rec?rec.tarifas:db.tarifas)}; dirty=false;
+  TEXTOS.forEach(k=>$('#'+k).value=rec?rec.d[k]||'':'');
+  NUMS.forEach(k=>$('#'+k).value=rec&&rec.d[k]?String(rec.d[k]).replace('.',','):'');
+  if(!rec){$('#fecha').value=hoy();$('#pv').value=db.dias.length?db.dias[db.dias.length-1].d.pv:'Imago'}
+  $('#guardar').textContent=rec?'Guardar cambios':'Guardar cuadre';
+  pintar();
+}
+$('#cuadre').addEventListener('input',()=>{dirty=true;pintar()});
+const descartar=()=>!dirty||confirm('Hay datos sin guardar. ¿Descartarlos?');
+$('#nuevo').onclick=()=>{if(descartar()){cargar();scrollTo(0,0)}};
+$('#guardar').onclick=()=>{
+  const {d,ok}=leer();
+  if(!ok)return alert('Revise los campos en rojo. Escriba los números sin separador de miles, por ejemplo 1500 o 12,50.');
+  if(!d.fecha||!d.pv)return alert('Falta la fecha o el punto de venta.');
+  const otro=db.dias.find(x=>x.id!==editId&&x.d.fecha===d.fecha&&x.d.pv.toLowerCase()===d.pv.toLowerCase());
+  if(otro&&!confirm(`Ya hay un cuadre de ${d.pv} el ${fecha(d.fecha)}. ¿Reemplazarlo?`))return;
+  const rec={id:editId||Date.now().toString(36),d,tarifas:{...tar}};
+  const dias=db.dias.filter(x=>x.id!==rec.id&&x!==otro).concat(rec);
+  if(save({...db,dias})){cargar(rec);if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();alert('Cuadre guardado ✔')}
+};
+
+const orden=()=>[...db.dias].sort((a,b)=>b.d.fecha.localeCompare(a.d.fecha));
+function historial(){
+  $('#historial').innerHTML=orden().map(x=>`<section><button class="day" data-e="${esc(x.id)}"><span>${fecha(esc(x.d.fecha))}<br><small>${esc(x.d.pv)}</small></span><span class="v">${money(calcular(x.d,x.tarifas).total)}</span></button><button class="d" data-x="${esc(x.id)}">Borrar</button></section>`).join('')||'<section>Todavía no hay cuadres guardados.</section>';
+}
+$('#historial').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.e){if(descartar()){cargar(db.dias.find(x=>x.id===b.dataset.e));ver('cuadre')}}
+  else if(confirm('¿Borrar este cuadre? No se puede deshacer.')){
+    if(save({...db,dias:db.dias.filter(x=>x.id!==b.dataset.x)})){if(editId===b.dataset.x)cargar();historial()}
+  }
+};
+
+let desde=hoy().slice(0,8)+'01', hasta=hoy();
+function analisis(){
+  const l=orden().filter(x=>(!desde||x.d.fecha>=desde)&&(!hasta||x.d.fecha<=hasta));
+  const s={},porDia={};
+  l.forEach(x=>{const r=calcular(x.d,x.tarifas);
+    for(const k of ['importe','gastos','total','finF','finP','finM','gProd'])s[k]=(s[k]||0)+r[k];
+    for(const k of ['vF','vP','vM','cant'])s[k]=(s[k]||0)+x.d[k];
+    porDia[x.d.fecha]=(porDia[x.d.fecha]||0)+r.total});
+  const v=k=>money(s[k]||0), fila=(a,b)=>`<div class="f">${a}<span class="v">${b}</span></div>`;
+  const dias=Object.entries(porDia), max=Math.max(1,...dias.map(a=>Math.abs(a[1])));
+  $('#analisis').innerHTML=`<section>${txt('desde','Desde','date')}${txt('hasta','Hasta','date')}</section>
+  <section class="total">${fila('Importe total',v('total'))}</section>
+  <section><h2>Resumen (días registrados: ${dias.length})</h2>${fila('Importe de ventas',v('importe'))}${fila('Gastos y salarios',v('gastos'))}${fila('Promedio por día',money(dias.length?s.total/dias.length:0))}</section>
+  <section><h2>Unidades</h2>${fila('Frozzen',v('vF'))}${fila('Paleticas',v('vP'))}${fila('Mayorista',v('vM'))}${fila('Producidas',v('cant'))}</section>
+  <section><h2>Resultado por línea</h2>${fila('Frozzen',v('finF'))}${fila('Paleticas',v('finP'))}${fila('Mayorista',v('finM'))}${fila('Gasto de producción','−'+v('gProd'))}</section>
+  <section><h2>Importe total por día</h2>${dias.map(([f,t])=>`${fila(fecha(esc(f)),money(t))}<div class="bar ${t<0?'neg':''}" style="width:${Math.abs(t)/max*100}%"></div>`).join('')||'Sin datos en estas fechas.'}</section>`;
+  $('#desde').value=desde;$('#hasta').value=hasta;
+  $('#desde').onchange=e=>{desde=e.target.value;analisis()};$('#hasta').onchange=e=>{hasta=e.target.value;analisis()};
+}
+
+const NOMBRES={pFrozen:'Precio Frozzen',pPaleta:'Precio Paletica',pMayor:'Precio mayorista',fDpte:'Frozzen: pago dependiente por unidad',fCajero:'Frozzen: pago cajero por unidad',pDpte:'Paletica: pago dependiente por unidad',mDpte:'Mayorista: pago dependiente por unidad',elab:'Pago elaborador por unidad'};
+function bajar(nombre,texto,tipo){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([texto],{type:tipo}));a.download=nombre;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+function csv(){
+  const cols=[...TEXTOS,...NUMS], res=['impF','impP','impM','fDpte','fCajero','pDpte','mDpte','elab','finF','finP','finM','gProd','total'];
+  const tit={fecha:'Fecha',pv:'PV',dF:'Dpte Frozzen',dP:'Dpte Paleticas',dM:'Dpte Mayorista',nElab:'Elaborador',nAyte:'Ayudante',vF:'Venta Frozzen',fMezcla:'Mezcla Frozzen',fOtros:'Otros Frozzen',vP:'Venta Paleticas',pAdm:'Adm',pCust:'Custodio',pOtros:'Otros Paleticas',vM:'Venta Mayorista',cant:'Cantidad producida',prMezcla:'Mezcla producción',prAyte:'Pago ayudante',prCub:'Cubierta',impF:'Importe Frozzen',impP:'Importe Paleticas',impM:'Importe Mayorista',fDpte:'Salario dpte Frozzen',fCajero:'Salario cajero',pDpte:'Salario dpte Paleticas',mDpte:'Salario dpte Mayorista',elab:'Salario elaborador',finF:'Final Frozzen',finP:'Final Paleticas',finM:'Final Mayorista',gProd:'Gasto producción',total:'Importe total'};
+  const c=v=>{if(typeof v==='number')return String(Math.round(v*100)/100).replace('.',',');v=String(v==null?'':v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+  return '﻿'+[[...cols,...res].map(k=>c(tit[k])),...orden().reverse().map(x=>{const r=calcular(x.d,x.tarifas);return [...cols.map(k=>c(x.d[k])),...res.map(k=>c(r[k]))]})].map(f=>f.join(';')).join('\r\n');
+}
+function valido(o){
+  const n=v=>Number.isFinite(v)&&v>=0, tf=t=>t&&Object.keys(TARIFAS).every(k=>n(t[k]));
+  return o&&tf(o.tarifas)&&Array.isArray(o.dias)&&o.dias.every(x=>x&&typeof x.id==='string'&&tf(x.tarifas)&&x.d&&/^\d{4}-\d\d-\d\d$/.test(x.d.fecha)&&typeof x.d.pv==='string'&&NUMS.every(k=>n(x.d[k])));
+}
+function ajustes(){
+  $('#ajustes').innerHTML=`<section><h2>Precios y pagos</h2>${Object.keys(TARIFAS).map(k=>inp('t_'+k,NOMBRES[k])).join('')}<button id="gt">Guardar precios</button><small>Se aplican a los cuadres nuevos. Los ya guardados no cambian.</small></section>
+  <section><h2>Copias de seguridad</h2><button id="bk">Guardar copia de seguridad</button><label class="btn">Restaurar copia<input id="rs" type="file" accept=".json,application/json" hidden></label><button class="s" id="xl">Exportar a Excel (CSV)</button></section>`;
+  Object.keys(TARIFAS).forEach(k=>$('#t_'+k).value=String(db.tarifas[k]).replace('.',','));
+  $('#gt').onclick=()=>{const t={};for(const k in TARIFAS){const s=$('#t_'+k).value;t[k]=num(s);if(!s.trim()||Number.isNaN(t[k]))return alert('Revise: '+NOMBRES[k])}
+    if(save({...db,tarifas:t})){if(!editId){tar={...t};pintar()}alert('Precios guardados ✔')}};
+  $('#bk').onclick=()=>bajar(`copia-helados-${hoy()}.json`,JSON.stringify(db),'application/json');
+  $('#xl').onclick=()=>bajar(`cuadres-${hoy()}.csv`,csv(),'text/csv;charset=utf-8');
+  $('#rs').onchange=async e=>{try{const o=JSON.parse(await e.target.files[0].text());if(!valido(o))throw 0;
+    if(confirm(`Se reemplazarán los datos actuales por ${o.dias.length} cuadres de la copia. ¿Continuar?`)&&save(o)){cargar();ajustes();alert('Copia restaurada ✔')}}catch(x){alert('Ese archivo no es una copia válida.')}e.target.value=''};
+}
+function ver(t){
+  document.querySelectorAll('main>div').forEach(d=>d.hidden=d.id!==t);
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  const f=({historial,analisis,ajustes})[t];if(f)f();scrollTo(0,0);
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>ver(b.dataset.t));
+cargar();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body></html>
